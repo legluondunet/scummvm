@@ -497,6 +497,40 @@ Graphics::Surface *BitmapCastMember::getDitherImg() {
 			dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat, palPtr, palCount, dstPalette, dstPaletteCount, Graphics::kDitherNaive);
 			break;
 		}
+		// Director 4 uses indexed palette semantics even on high-color displays.
+		// Limit this first implementation to static palettes and internal bitmaps.
+		if (targetBpp != 1 && !_external && !isColorCycling &&
+				_cast->_version >= kFileVer400 && _cast->_version < kFileVer500 &&
+				currentPalette->length == 256) {
+			const PaletteV4 *srcPalette = g_director->getPalette(castPaletteId);
+			if (!movie->_remapPalettesWhenNeeded || castPaletteId == currentPaletteId) {
+				dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat,
+						currentPalette->palette, currentPalette->length);
+				debugC(4, kDebugImages, "Director 4: expanding bitmap %d with score palette %s",
+						_castId, currentPaletteId.asString().c_str());
+				break;
+			}
+			if (srcPalette && srcPalette->length == 256) {
+				Graphics::Surface *indexed = _picture->_surface.convertTo(
+						Graphics::PixelFormat::createFormatCLUT8(), srcPalette->palette, srcPalette->length,
+						currentPalette->palette, currentPalette->length, Graphics::kDitherNaive);
+				// Preserve the same special endpoint indices as the CLUT8 path.
+				for (int y = 0; y < indexed->h; ++y) {
+					for (int x = 0; x < indexed->w; ++x) {
+						byte index = *(const byte *)_picture->_surface.getBasePtr(x, y);
+						if (index == 0 || index == 255)
+							*(byte *)indexed->getBasePtr(x, y) = index;
+					}
+				}
+				dither = indexed->convertTo(g_director->_wm->_pixelformat,
+						currentPalette->palette, currentPalette->length);
+				indexed->free();
+				delete indexed;
+				debugC(4, kDebugImages, "Director 4: remapping bitmap %d before RGB expansion to palette %s",
+						_castId, currentPaletteId.asString().c_str());
+				break;
+			}
+		}
 		if (_external || (targetBpp != 1) || (castPaletteId != currentPaletteId && !isColorCycling)) {
 			const auto pals = g_director->getLoadedPalettes();
 			CastMemberID palIndex = pals.contains(castPaletteId) ? castPaletteId : CastMemberID(kClutSystemMac, -1);
@@ -513,6 +547,13 @@ Graphics::Surface *BitmapCastMember::getDitherImg() {
 	default:
 		break;
 	}
+
+	// An internal indexed bitmap may not require a conversion when first drawn.
+	// Still remember the palette so a later palette change triggers remapping.
+	if (!dither && targetBpp == 1 && _bitsPerPixel == 8 && !_external &&
+			movie->_remapPalettesWhenNeeded &&
+			_cast->_version >= kFileVer400 && _cast->_version < kFileVer500)
+		_ditheredTargetClut = currentPaletteId;
 
 	if (dither) {
 		// Save the palette ID so we can check if a redraw is required
