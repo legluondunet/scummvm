@@ -31,6 +31,7 @@
 #include "video/qt_data.h"
 
 #include "director/director.h"
+#include "director/archive.h"
 #include "director/cast.h"
 #include "director/images.h"
 #include "director/channel.h"
@@ -473,6 +474,21 @@ Graphics::Surface *BitmapCastMember::getDitherImg() {
 		// Only redither 8-bit images in 8-bit mode if we have the remap palette flag set, or it is external
 		if (targetBpp == 1 && !movie->_remapPalettesWhenNeeded && !_external)
 			break;
+		// Jewels of the Oracle's loading bitmaps use the thermo palette in
+		// NAVLOAD.DXR, but their cast metadata references the system palette.
+		// In true color mode they must be expanded using the loading palette.
+		if (targetBpp != 1 && !_external && _castId >= 92 && _castId <= 111 &&
+				castPaletteId == CastMemberID(kClutSystemMac, -1) &&
+				!strcmp(g_director->getGameId(), "jewels1") && _cast->getArchive() &&
+				_cast->getArchive()->getFileName().equalsIgnoreCase("navload.dxr")) {
+			const PaletteV4 *thermoPalette = g_director->getPalette(CastMemberID(91, 1));
+			if (thermoPalette && thermoPalette->length == 256) {
+				dither = _picture->_surface.convertTo(g_director->_wm->_pixelformat,
+						thermoPalette->palette, thermoPalette->length, nullptr, 0, Graphics::kDitherNaive);
+				debugC(3, kDebugImages, "Jewels: loading bitmap %d uses thermoPalette", _castId);
+				break;
+			}
+		}
 		if (targetBpp != 1 && score->_puppetPalette && !_external) {
 			// we're in true colour mode, rendering a paletted image, and the puppet palette has been set
 			// use the score palette

@@ -1,5 +1,8 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches-ignore: [jewels-video]
+  pull_request:
 #  schedule:
 #    - cron: '0 0-23/4 * * *'
 permissions:

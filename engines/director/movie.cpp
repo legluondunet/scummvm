@@ -283,6 +283,14 @@ bool Movie::loadArchive() {
 		it._value->loadCast();
 	}
 	_stageColor = _vm->transformColor(_cast->_stageColor);
+	// Jewels' Windows bootstrap contains an empty white stage before NAVLOAD.
+	// Keep the startup background black without changing any later movie.
+	if (!_isEmbedded && _window == _vm->getStage() && _cast->_stageColor == 0 &&
+			!strcmp(_vm->getGameId(), "jewels1") &&
+			_movieArchive->getFileName().equalsIgnoreCase("jewels.exe")) {
+		_stageColor = _vm->getColorBlack();
+		debugC(1, kDebugImages, "Jewels: using black bootstrap stage");
+	}
 	// Need to check if the default palette is valid; if not, assume it's the Mac one.
 	if (g_director->hasPalette(_cast->_defaultPalette)) {
 		_defaultPalette = _cast->_defaultPalette;
