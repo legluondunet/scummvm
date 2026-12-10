@@ -33,6 +33,18 @@ jobs:
         id: runvcpkg
         with:
           vcpkgGitCommitId: ${{ env.GIT_VCPKG_COMMIT }}
+      - name: Configure persistent binary cache
+        run: |
+          New-Item -ItemType Directory -Path "$env:GITHUB_WORKSPACE/vcpkg_cache" -Force | Out-Null
+          "VCPKG_BINARY_SOURCES=clear;files,$env:GITHUB_WORKSPACE/vcpkg_cache,readwrite" >> $env:GITHUB_ENV
+      - name: Restore vcpkg binary cache
+        uses: actions/cache/restore@v4
+        id: vcpkg-cache
+        with:
+          path: vcpkg_cache
+          key: vcpkg-jewels-v1-${{ runner.os }}-${{ env.GIT_VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', '.github/vcpkg-ports/**') }}
+          restore-keys: |
+            vcpkg-jewels-v1-${{ runner.os }}-${{ env.GIT_VCPKG_COMMIT }}-
       - name: Integrate vcpkg
         run: |
           & '${{ steps.runvcpkg.outputs.RUNVCPKG_VCPKG_ROOT_OUT }}/vcpkg.exe' integrate install
@@ -50,6 +62,12 @@ jobs:
       - name: Install dependencies
         run: |
           & '${{ steps.runvcpkg.outputs.RUNVCPKG_VCPKG_ROOT_OUT }}/vcpkg.exe' install --triplet x64-windows
+      - name: Save vcpkg binary cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg_cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build ScummVM
         working-directory: build-scummvm
         run: |
@@ -61,15 +79,24 @@ jobs:
           $exe = @(Get-ChildItem build-scummvm -Recurse -File -Filter scummvm.exe)
           if ($exe.Count -ne 1) { throw "Expected one scummvm.exe, found $($exe.Count)" }
           Copy-Item $exe[0].FullName $package.FullName
-          $dlls = Join-Path $env:VCPKG_INSTALLED_DIR 'x64-windows/bin'
-          Copy-Item "$dlls/*.dll" $package.FullName
+          # MSBuild app-local deployment already copies linked dependencies.
+          Get-ChildItem $exe[0].DirectoryName -File -Filter '*.dll' | Copy-Item -Destination $package.FullName
+          if (!(Test-Path "$($package.FullName)/SDL2.dll")) { throw 'SDL2.dll missing from MSBuild output' }
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $redist = Get-ChildItem "$vs/VC/Redist/MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
-          if ($redist) {
-            $crt = Get-ChildItem "$($redist.FullName)/x64" -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
-            if ($crt) { Copy-Item "$($crt.FullName)/*.dll" $package.FullName }
-          }
+          # VS also provides toolset alias directories (such as v145).
+          # Select a real versioned directory containing an x64 CRT.
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Directory |
+            Where-Object { $_.Name -match '^\d+\.\d+\.\d+(\.\d+)?$' } |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object {
+              Get-ChildItem "$($_.FullName)/x64" -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue
+            } |
+            Where-Object { Test-Path "$($_.FullName)/vcruntime140.dll" } |
+            Select-Object -First 1
+          if (!$crt) { throw 'No x64 Visual C++ redistributable CRT directory found' }
+          Write-Host "Using CRT: $($crt.FullName)"
+          Copy-Item "$($crt.FullName)/*.dll" $package.FullName
           foreach ($f in @('classicmacfonts.dat','macgui.dat','encoding.dat','achievements.dat','helpdialog.zip')) {
             Copy-Item "dists/engine-data/$f" $package.FullName
           }
@@ -77,9 +104,15 @@ jobs:
           Get-ChildItem -File | Where-Object { $_.Name -match '^(COPYING|COPYRIGHT|AUTHORS|LICENSE)' } | Copy-Item -Destination $package.FullName
           "Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}" | Set-Content "$($package.FullName)/BUILD.txt"
           $licenses = New-Item -ItemType Directory "$($package.FullName)/licenses" -Force
-          Get-ChildItem "$env:VCPKG_INSTALLED_DIR/x64-windows/share" -Directory | ForEach-Object {
-            $notice = Join-Path $_.FullName 'copyright'
-            if (Test-Path $notice) { Copy-Item $notice (Join-Path $licenses.FullName "$($_.Name).txt") }
+          $shareRoots = @(
+            "$env:VCPKG_INSTALLED_DIR/x64-windows/share",
+            "$env:VCPKG_INSTALLED_DIR/x64-windows/x64-windows/share"
+          ) | Where-Object { Test-Path $_ }
+          foreach ($share in $shareRoots) {
+            Get-ChildItem $share -Directory | ForEach-Object {
+              $notice = Join-Path $_.FullName 'copyright'
+              if (Test-Path $notice) { Copy-Item $notice (Join-Path $licenses.FullName "$($_.Name).txt") }
+            }
           }
       - name: Smoke test
         working-directory: package
