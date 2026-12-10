@@ -1,0 +1,90 @@
+name: Jewels Windows x64
+on:
+  push:
+    branches: [jewels-video]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jewels-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+    env:
+      VCPKG_DEFAULT_TRIPLET: x64-windows
+      VCPKG_INSTALLED_DIR: ${{ github.workspace }}/vcpkg_installed
+      VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/.github/vcpkg-ports
+      GIT_VCPKG_COMMIT: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install vcpkg
+        uses: lukka/run-vcpkg@v11
+        id: runvcpkg
+        with:
+          vcpkgGitCommitId: ${{ env.GIT_VCPKG_COMMIT }}
+      - name: Integrate vcpkg
+        run: |
+          & '${{ steps.runvcpkg.outputs.RUNVCPKG_VCPKG_ROOT_OUT }}/vcpkg.exe' integrate install
+      - name: Build create_project
+        working-directory: devtools/create_project/cmake
+        run: |
+          cmake .
+          cmake --build . --config Debug -j 2
+      - name: Generate Director-only solution
+        run: |
+          New-Item -ItemType Directory build-scummvm
+          Set-Location build-scummvm
+          ../devtools/create_project/cmake/Debug/create_project.exe .. --msvc --vcpkg --disable-all-engines --enable-engine=director --enable-gif
+      - uses: microsoft/setup-msbuild@v2
+      - name: Install dependencies
+        run: |
+          & '${{ steps.runvcpkg.outputs.RUNVCPKG_VCPKG_ROOT_OUT }}/vcpkg.exe' install --triplet x64-windows
+      - name: Build ScummVM
+        working-directory: build-scummvm
+        run: |
+          msbuild scummvm.sln /m /p:VcpkgEnableManifest=true /p:BuildInParallel=true /p:Configuration=Release /p:PreferredToolArchitecture=x64 /p:Platform=x64 /v:minimal
+      - name: Assemble portable test package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = New-Item -ItemType Directory -Path package -Force
+          $exe = @(Get-ChildItem build-scummvm -Recurse -File -Filter scummvm.exe)
+          if ($exe.Count -ne 1) { throw "Expected one scummvm.exe, found $($exe.Count)" }
+          Copy-Item $exe[0].FullName $package.FullName
+          $dlls = Join-Path $env:VCPKG_INSTALLED_DIR 'x64-windows/bin'
+          Copy-Item "$dlls/*.dll" $package.FullName
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $redist = Get-ChildItem "$vs/VC/Redist/MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if ($redist) {
+            $crt = Get-ChildItem "$($redist.FullName)/x64" -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
+            if ($crt) { Copy-Item "$($crt.FullName)/*.dll" $package.FullName }
+          }
+          foreach ($f in @('classicmacfonts.dat','macgui.dat','encoding.dat','achievements.dat','helpdialog.zip')) {
+            Copy-Item "dists/engine-data/$f" $package.FullName
+          }
+          Get-ChildItem gui/themes -File | Where-Object { $_.Extension -in '.dat','.zip' } | Copy-Item -Destination $package.FullName
+          Get-ChildItem -File | Where-Object { $_.Name -match '^(COPYING|COPYRIGHT|AUTHORS|LICENSE)' } | Copy-Item -Destination $package.FullName
+          "Source: https://github.com/${{ github.repository }}/tree/${{ github.sha }}" | Set-Content "$($package.FullName)/BUILD.txt"
+          $licenses = New-Item -ItemType Directory "$($package.FullName)/licenses" -Force
+          Get-ChildItem "$env:VCPKG_INSTALLED_DIR/x64-windows/share" -Directory | ForEach-Object {
+            $notice = Join-Path $_.FullName 'copyright'
+            if (Test-Path $notice) { Copy-Item $notice (Join-Path $licenses.FullName "$($_.Name).txt") }
+          }
+      - name: Smoke test
+        working-directory: package
+        run: |
+          $p = Start-Process -FilePath '.\scummvm.exe' -ArgumentList '--version' -PassThru -NoNewWindow
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Version smoke test timed out' }
+          if ($p.ExitCode -ne 0) { throw "ScummVM exited with $($p.ExitCode)" }
+      - name: Upload Windows x64
+        uses: actions/upload-artifact@v4
+        with:
+          name: scummvm-jewels-windows-x64
+          path: package/
+          if-no-files-found: error
+          retention-days: 3
