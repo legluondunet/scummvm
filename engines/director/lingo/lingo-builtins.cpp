@@ -2880,6 +2880,7 @@ void LB::b_installMenu(int nargs) {
 	// int linenum = -1; // We increment it before processing
 
 	Graphics::MacMenu *menu = g_director->_wm->addMenu();
+	menu->setUTF8Text(utf8Menu);
 	int submenu = -1;
 	Common::String submenuText;
 	Common::String command;

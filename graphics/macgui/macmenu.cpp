@@ -565,7 +565,7 @@ void MacMenu::calcDimensions() {
 	int x = 18;
 
 	for (uint i = 0; i < _items.size(); i++) {
-		int w = _items[i]->unicode ? _font->getStringWidth(_items[i]->unicodeText) : _font->getStringWidth(_items[i]->text);
+		int w = _items[i]->unicode ? _font->getStringWidth(_items[i]->unicodeText) : _font->getStringWidth(getDisplayText(_items[i]->text));
 
 		if (_items[i]->bbox.bottom == 0) {
 			_items[i]->bbox.left = x - kMenuLeftMargin;
@@ -831,6 +831,15 @@ Common::CodePage MacMenu::getMenuEncoding() const {
 	return _wm->_fontMan->getFontEncoding(kMacFontSystem);
 }
 
+Common::String MacMenu::getDisplayText(const Common::String &text) const {
+	// Keep the stored text (and callback/lookup strings) unchanged. Convert
+	// only for the legacy font renderer, which expects its own code page.
+	// The single-byte Apple menu marker is a special legacy symbol.
+	if (_utf8Text && text != "\xf0" && getMenuEncoding() != Common::kUtf8)
+		return text.decode(Common::kUtf8).encode(getMenuEncoding());
+	return text;
+}
+
 const Common::String MacMenu::getAcceleratorString(MacMenuItem *item, const char *prefix) {
 	if (item->shortcut == 0)
 		return Common::String();
@@ -937,7 +946,7 @@ int MacMenu::calcSubMenuWidth(MacMenuSubMenu *submenu) {
 	for (uint i = 0; i < submenu->items.size(); i++) {
 		MacMenuItem *item = submenu->items[i];
 		if (!item->text.empty()) {
-			Common::String text(item->text);
+			Common::String text(getDisplayText(item->text));
 			Common::String acceleratorText(getAcceleratorString(item, "  "));
 
 			const Font *font = getMenuFont(item->style);
@@ -1127,7 +1136,7 @@ bool MacMenu::draw(ManagedSurface *g, bool forceRedraw) {
 				underlineAccelerator(s, _font, utxt, tx + accOff, ty, it->shortcutPos, color);
 			} else {
 				const Font *font = nullptr;
-				Common::String text = it->text;
+				Common::String text = getDisplayText(it->text);
 
 				if (text == "\xf0") {
 					font = _wm->_fontMan->getFont(Graphics::MacFont(kMacFontSymbol, 12, 0));
@@ -1212,7 +1221,7 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
 			continue;
 		}
 
-		Common::String text(menu->items[i]->text);
+		Common::String text(getDisplayText(menu->items[i]->text));
 		Common::String acceleratorText(getAcceleratorString(menu->items[i], ""));
 
 		Common::U32String unicodeText(menu->items[i]->unicodeText);
@@ -1240,7 +1249,7 @@ void MacMenu::renderSubmenu(MacMenuSubMenu *menu, bool recursive) {
 				if (menu->items[i]->unicode) {
 					_wm->sayText(menu->items[i]->unicodeText);
 				} else {
-					_wm->sayText(Common::U32String(menu->items[i]->text, getMenuEncoding()));
+					_wm->sayText(Common::U32String(menu->items[i]->text, _utf8Text ? Common::kUtf8 : getMenuEncoding()));
 				}
 			}
 		}

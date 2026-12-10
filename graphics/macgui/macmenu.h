@@ -105,6 +105,8 @@ public:
 	static MacMenu *createMenuFromPEexe(Common::PEResources *exe, MacWindowManager *wm);
 
 	void setAlignment(Graphics::TextAlign align);
+	// Dynamically generated Director menus can store their labels in UTF-8.
+	void setUTF8Text(bool enabled) { _utf8Text = enabled; _dimensionsDirty = true; _contentIsDirty = true; }
 
 	void setCommandsCallback(void (*callback)(int, Common::String &, void *), void *data) { _ccallback = callback; _cdata = data; }
 	void setCommandsCallback(void (*callback)(int, Common::U32String &, void *), void *data) { _unicodeccallback = callback; _cdata = data; }
@@ -212,6 +214,7 @@ private:
 	bool checkCallback(bool unicode = false);
 	const Font *getMenuFont(int slant = kMacFontRegular);
 	Common::CodePage getMenuEncoding() const;
+	Common::String getDisplayText(const Common::String &text) const;
 	const Common::String getAcceleratorString(MacMenuItem *item, const char *prefix);
 	void processTabs();
 	void processSubmenuTabs(MacMenuSubMenu *submenu);
@@ -237,6 +240,7 @@ private:
 	uint16 _fontSize;
 	const Font *_font;
 	Font *_loadedFont;
+	bool _utf8Text = false;
 
 	int _lastActiveItem;
 	int _lastActiveSubItem;
