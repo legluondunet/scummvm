@@ -22,6 +22,12 @@ jobs:
       GIT_VCPKG_COMMIT: 9e593bb18ea69cc5095e012465dcd675a822ed0d
     steps:
       - uses: actions/checkout@v4
+      - name: Trim unused tracker audio dependency
+        shell: pwsh
+        run: |
+          $manifest = Get-Content vcpkg.json -Raw | ConvertFrom-Json
+          $manifest.dependencies = @($manifest.dependencies | Where-Object { $_ -ne 'libmikmod' })
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content vcpkg.json -Encoding utf8NoBOM
       - name: Install vcpkg
         uses: lukka/run-vcpkg@v11
         id: runvcpkg
@@ -39,7 +45,7 @@ jobs:
         run: |
           New-Item -ItemType Directory build-scummvm
           Set-Location build-scummvm
-          ../devtools/create_project/cmake/Debug/create_project.exe .. --msvc --vcpkg --disable-all-engines --enable-engine=director --enable-gif
+          ../devtools/create_project/cmake/Debug/create_project.exe .. --msvc --vcpkg --disable-all-engines --enable-engine=director --enable-gif --disable-mikmod
       - uses: microsoft/setup-msbuild@v2
       - name: Install dependencies
         run: |
