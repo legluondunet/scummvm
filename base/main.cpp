@@ -100,28 +100,6 @@
 
 #include "gui/dump-all-dialogs.h"
 
-static bool launcherDialog() {
-
-	// Discard any command line options. Those that affect the graphics
-	// mode and the others (like bootparam etc.) should not
-	// blindly be passed to the first game launched from the launcher.
-	ConfMan.getDomain(Common::ConfigManager::kTransientDomain)->clear();
-
-	// If the backend does not allow quitting, loop on the launcher until a game is started
-	bool noQuit = g_system->hasFeature(OSystem::kFeatureNoQuit);
-	bool status = true;
-	do {
-#if defined(__DC__)
-		DCLauncherDialog dlg;
-#else
-		GUI::LauncherChooser dlg;
-		dlg.selectLauncher();
-#endif
-		status = (dlg.runModal() != -1);
-	} while (noQuit && nullptr == ConfMan.getActiveDomain());
-	return status;
-}
-
 static Common::Error identifyGame(const Common::String &debugLevels, const Plugin **detectionPlugin, DetectedGame &game, const void **descriptor) {
 	assert(detectionPlugin);
 
@@ -471,6 +449,14 @@ extern "C" int scummvm_main(int argc, const char * const argv[]) {
 		}
 	}
 
+	// JOTOFix: launch the original game directly, with an independent config.
+	if (command.empty())
+		command = "director:jewels1";
+	if (!settings.contains("path"))
+		settings["path"] = "jewels";
+	if (!settings.contains("config"))
+		settings["config"] = "JOTOFix.ini";
+
 	// Load the config file (possibly overridden via command line):
 	Common::Path initConfigFilename;
 	if (settings.contains("initial-cfg"))
@@ -755,9 +741,9 @@ extern "C" int scummvm_main(int argc, const char * const argv[]) {
 			extensionSupportString[neonSupport].c_str());
 	}
 
-	// Unless a game was specified, show the launcher dialog
-	if (nullptr == ConfMan.getActiveDomain() && !ConfMan.hasKey("dump_all_dialogs"))
-		launcherDialog();
+	int jotoExitCode = 0;
+	if (nullptr == ConfMan.getActiveDomain())
+		jotoExitCode = Common::kUnknownError;
 
 	// FIXME: We're now looping the launcher. This, of course, doesn't
 	// work as well as it should. In theory everything should be destroyed
@@ -870,53 +856,15 @@ extern "C" int scummvm_main(int argc, const char * const argv[]) {
 				GUI::displayErrorDialog(result, _("Error running game:"));
 			}
 
-			// Quit unless an error occurred, or Return to launcher was requested
-			if (result.getCode() == Common::kNoError && !g_system->getEventManager()->shouldReturnToLauncher() &&
-			    !g_system->hasFeature(OSystem::kFeatureNoQuit) && !ConfMan.getBool("gui_return_to_launcher_at_exit"))
-				break;
+			// JOTOFix exits after the game, including Return to Launcher.
+			jotoExitCode = result.getCode();
+			break;
 
-			// Reset the return to launcher and quit flags in case we want to load another engine
-			g_system->getEventManager()->resetReturnToLauncher();
-			g_system->getEventManager()->resetQuit();
-
-#ifdef ENABLE_EVENTRECORDER
-			if (g_eventRec.checkForContinueGame()) {
-				continue;
-			}
-#endif
-
-			// At this point, we usually return to the launcher. However, the
-			// game may have requested that one or more other games be "chained"
-			// to the current one, with optional save slots to start the games
-			// at. At the time of writing, this is used for the Maniac Mansion
-			// easter egg in Day of the Tentacle.
-
-			Common::String chainedGame;
-			int saveSlot = -1;
-
-			ChainedGamesMan.pop(chainedGame, saveSlot);
-
-			// Discard any command line options. It's unlikely that the user
-			// wanted to apply them to *all* games ever launched.
-			ConfMan.getDomain(Common::ConfigManager::kTransientDomain)->clear();
-
-			if (!chainedGame.empty()) {
-				if (saveSlot != -1) {
-					ConfMan.setInt("save_slot", saveSlot, Common::ConfigManager::kTransientDomain);
-				}
-				// Start the chained game
-				ConfMan.setActiveDomain(chainedGame);
-			} else {
-				// Clear the active config domain
-				ConfMan.setActiveDomain("");
-			}
-
-			PluginManager::instance().loadAllPluginsOfType(PLUGIN_TYPE_ENGINE); // only for cached manager
-			PluginManager::instance().loadDetectionPlugin(); // only for uncached manager
 		} else {
 			DebugMan.removeAllDebugChannels();
 
 			GUI::displayErrorDialog(result, _("Error running game:"));
+			jotoExitCode = result.getCode();
 
 			// Clear the active domain
 			ConfMan.setActiveDomain("");
@@ -933,7 +881,7 @@ extern "C" int scummvm_main(int argc, const char * const argv[]) {
 				OSystem_PS3::spawnProcess(PREFIX "/scummvm.self", nullptr);
 			}
 #endif
-			launcherDialog();
+			break;
 		}
 	}
 #ifdef USE_SDL_NET
@@ -965,5 +913,5 @@ extern "C" int scummvm_main(int argc, const char * const argv[]) {
 	EngineManager::destroy();
 	Graphics::YUVToRGBManager::destroy();
 
-	return 0;
+	return jotoExitCode;
 }
